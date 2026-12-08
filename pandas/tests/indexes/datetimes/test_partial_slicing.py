@@ -553,6 +553,54 @@ def test_string_slice_vs_datetime_slice_consistency():
     tm.assert_frame_equal(str_slice, dt_slice)
 
 
+@pytest.mark.parametrize("unit", ["us", "ms", "s"])
+def test_string_slice_start_finer_than_index_unit(unit):
+    # GH#72894 - a string slice start finer than the index unit must not
+    #  include the previous tick; it should match the Timestamp bound
+    if unit == "us":
+        idx = pd.DatetimeIndex(
+            ["2024-05-01 09:30:00.000000", "2024-05-01 09:30:00.000001",
+             "2024-05-01 09:30:00.000002"]
+        ).as_unit("us")
+        start = "2024-05-01 09:30:00.000000500"
+        end = "2024-05-01 09:30:00.000001500"
+    elif unit == "ms":
+        idx = pd.DatetimeIndex(
+            ["2024-05-01 09:30:00.000", "2024-05-01 09:30:00.001",
+             "2024-05-01 09:30:00.002"]
+        ).as_unit("ms")
+        start = "2024-05-01 09:30:00.000500"
+        end = "2024-05-01 09:30:00.001500"
+    else:
+        idx = pd.DatetimeIndex(
+            ["2020-01-01 00:00:00", "2020-01-01 00:00:01", "2020-01-01 00:00:02"]
+        ).as_unit("s")
+        start = "2020-01-01 00:00:00.5"
+        end = "2020-01-01 00:00:01.5"
+    ser = pd.Series([10.0, 10.5, 11.0], index=idx)
+
+    ts_start = pd.Timestamp(start)
+    expected = ser.loc[ts_start:]
+    tm.assert_series_equal(ser.loc[start:], expected)
+
+    expected = ser.loc[ts_start : pd.Timestamp(end)]
+    tm.assert_series_equal(ser.loc[start:end], expected)
+
+    # non-monotonic index; a Timestamp bound slices positionally here, so
+    #  compare against a value-based filter instead
+    ser_nm = ser.iloc[[2, 0, 1]]
+    expected_nm = ser_nm[ser_nm.index >= ts_start]
+    tm.assert_series_equal(ser_nm.loc[start:], expected_nm)
+
+    # a start exactly on a tick still includes that tick
+    on_tick = str(idx[0])
+    tm.assert_series_equal(ser.loc[on_tick:], ser.loc[pd.Timestamp(on_tick):])
+
+    # a scalar lookup for an instant between ticks matches nothing
+    with pytest.raises(KeyError, match=start):
+        ser.loc[start]
+
+
 def test_datetimeindex_quarterly_slice_still_warns():
     # GH#50907 slice_locs suppresses the warning for its own internal parse of
     # the bounds; the user-facing warning from get_slice_bound must survive
